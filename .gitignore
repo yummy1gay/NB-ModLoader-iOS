@@ -1,0 +1,16 @@
+/build/
+.theos/
+packages/
+*.dylib
+
+*.ipa
+*.apk
+*.ips
+*.NullsBrawlAssets
+
+__pycache__/
+*.py[cod]
+
+*.log
+.DS_Store
+*.xcuserstate

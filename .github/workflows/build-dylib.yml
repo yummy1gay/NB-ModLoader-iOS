@@ -1,0 +1,111 @@
+name: Build dylib
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag_name:
+        description: "Release tag (e.g. v1.0.0)"
+        required: true
+        type: string
+      release_title:
+        description: "Release title"
+        required: true
+        type: string
+      release_body:
+        description: "Release description / changelog"
+        required: false
+        type: string
+      draft:
+        description: "Publish as draft"
+        required: false
+        type: boolean
+        default: false
+      prerelease:
+        description: "Mark as pre-release"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-dylib-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build dylib
+    runs-on: macos-15
+    timeout-minutes: 15
+    permissions:
+      contents: write
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+
+      - name: Show toolchain
+        run: |
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+
+      - name: Build
+        run: |
+          chmod +x build.sh
+          ./build.sh
+
+      - name: Verify artifact
+        run: |
+          file build/NullsModLoader.dylib
+          otool -L build/NullsModLoader.dylib
+          codesign --verify --verbose=2 build/NullsModLoader.dylib
+          shasum -a 256 build/NullsModLoader.dylib
+
+      - name: Upload dylib
+        uses: actions/upload-artifact@v7
+        with:
+          name: NullsModLoader-dylib
+          path: build/NullsModLoader.dylib
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish dylib to GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.tag_name }}
+          RELEASE_TITLE: ${{ inputs.release_title }}
+          RELEASE_BODY: ${{ inputs.release_body }}
+          IS_DRAFT: ${{ inputs.draft }}
+          IS_PRERELEASE: ${{ inputs.prerelease }}
+        run: |
+          EXTRA_ARGS=()
+          if [ "$IS_DRAFT" = "true" ]; then
+            EXTRA_ARGS+=(--draft)
+          fi
+          if [ "$IS_PRERELEASE" = "true" ]; then
+            EXTRA_ARGS+=(--prerelease)
+          fi
+
+          CREATE_NOTES_ARGS=()
+          EDIT_NOTES_ARGS=()
+          if [ -n "$RELEASE_BODY" ]; then
+            printf "%s\n" "$RELEASE_BODY" > release_notes.md
+            CREATE_NOTES_ARGS=(--notes-file release_notes.md)
+            EDIT_NOTES_ARGS=(--notes-file release_notes.md)
+          else
+            CREATE_NOTES_ARGS=(--generate-notes)
+          fi
+
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            echo "Release $RELEASE_TAG already exists. Updating..."
+            gh release edit "$RELEASE_TAG" --title "$RELEASE_TITLE" "${EDIT_NOTES_ARGS[@]}" "${EXTRA_ARGS[@]}"
+            gh release upload "$RELEASE_TAG" build/NullsModLoader.dylib --clobber
+          else
+            echo "Creating release $RELEASE_TAG..."
+            gh release create "$RELEASE_TAG" build/NullsModLoader.dylib \
+              --target "$GITHUB_SHA" \
+              --title "$RELEASE_TITLE" \
+              "${CREATE_NOTES_ARGS[@]}" \
+              "${EXTRA_ARGS[@]}"
+          fi
