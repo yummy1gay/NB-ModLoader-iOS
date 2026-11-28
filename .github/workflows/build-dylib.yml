@@ -45,12 +45,30 @@ jobs:
       - name: Check out source
         uses: actions/checkout@v7
 
+      - name: Validate release tag commit
+        env:
+          RELEASE_TAG: ${{ inputs.tag_name }}
+        run: |
+          # Guard against clobbering an already-published tag that points to a different commit SHA,
+          # which would cause embedded NML_BUILD_SHA to diverge from the release tag's commit.
+          TAG_REFS="$(git ls-remote --tags origin "refs/tags/${RELEASE_TAG}" "refs/tags/${RELEASE_TAG}^{}" || true)"
+          if [ -n "$TAG_REFS" ]; then
+            TAG_SHA="$(printf '%s\n' "$TAG_REFS" | awk '/\^\{\}$/ { sha=$1 } !/\^\{\}$/ && !sha { sha=$1 } END { print sha }')"
+            if [ -n "$TAG_SHA" ] && [ "$TAG_SHA" != "$GITHUB_SHA" ]; then
+              echo "::error::Tag $RELEASE_TAG already points to commit $TAG_SHA, which differs from checked-out commit $GITHUB_SHA. Run the workflow on $RELEASE_TAG or choose a new tag so NML_BUILD_SHA matches the release tag." >&2
+              exit 1
+            fi
+          fi
+
       - name: Show toolchain
         run: |
           xcodebuild -version
           xcrun --sdk iphoneos --show-sdk-version
 
       - name: Build
+        env:
+          NML_RELEASE_TAG: ${{ inputs.tag_name }}
+          NML_RELEASE_TITLE: ${{ inputs.release_title }}
         run: |
           chmod +x build.sh
           ./build.sh
@@ -79,12 +97,21 @@ jobs:
           IS_DRAFT: ${{ inputs.draft }}
           IS_PRERELEASE: ${{ inputs.prerelease }}
         run: |
-          EXTRA_ARGS=()
+          DRAFT_VALUE="false"
           if [ "$IS_DRAFT" = "true" ]; then
-            EXTRA_ARGS+=(--draft)
+            DRAFT_VALUE="true"
           fi
+          PRERELEASE_VALUE="false"
           if [ "$IS_PRERELEASE" = "true" ]; then
-            EXTRA_ARGS+=(--prerelease)
+            PRERELEASE_VALUE="true"
+          fi
+
+          CREATE_ARGS=()
+          if [ "$DRAFT_VALUE" = "true" ]; then
+            CREATE_ARGS+=(--draft)
+          fi
+          if [ "$PRERELEASE_VALUE" = "true" ]; then
+            CREATE_ARGS+=(--prerelease)
           fi
 
           CREATE_NOTES_ARGS=()
@@ -99,7 +126,16 @@ jobs:
 
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
             echo "Release $RELEASE_TAG already exists. Updating..."
-            gh release edit "$RELEASE_TAG" --title "$RELEASE_TITLE" "${EDIT_NOTES_ARGS[@]}" "${EXTRA_ARGS[@]}"
+            TARGET_ARGS=()
+            if [ "$(gh release view "$RELEASE_TAG" --json isDraft --jq '.isDraft')" = "true" ]; then
+              TARGET_ARGS=(--target "$GITHUB_SHA")
+            fi
+            gh release edit "$RELEASE_TAG" \
+              --title "$RELEASE_TITLE" \
+              --draft="$DRAFT_VALUE" \
+              --prerelease="$PRERELEASE_VALUE" \
+              ${TARGET_ARGS[@]+"${TARGET_ARGS[@]}"} \
+              ${EDIT_NOTES_ARGS[@]+"${EDIT_NOTES_ARGS[@]}"}
             gh release upload "$RELEASE_TAG" build/NullsModLoader.dylib --clobber
           else
             echo "Creating release $RELEASE_TAG..."
@@ -107,5 +143,5 @@ jobs:
               --target "$GITHUB_SHA" \
               --title "$RELEASE_TITLE" \
               "${CREATE_NOTES_ARGS[@]}" \
-              "${EXTRA_ARGS[@]}"
+              ${CREATE_ARGS[@]+"${CREATE_ARGS[@]}"}
           fi

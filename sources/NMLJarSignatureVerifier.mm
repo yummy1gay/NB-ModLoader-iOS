@@ -1,4 +1,5 @@
 #import "NMLJarSignatureVerifier.h"
+#import "NMLLocalization.h"
 #import "NMLZipArchive.h"
 #import <CommonCrypto/CommonDigest.h>
 #import <Security/Security.h>
@@ -8,88 +9,145 @@
 static NSString *const NMLSignatureErrorDomain = @"nml.signature";
 
 static NSError *NMLSignatureError(NSInteger code, NSString *description) {
-    return [NSError errorWithDomain:NMLSignatureErrorDomain code:code userInfo:@{NSLocalizedDescriptionKey: description}];
+    return [NSError errorWithDomain:NMLSignatureErrorDomain code:code userInfo:@{NSLocalizedDescriptionKey: NMLText(description)}];
 }
 
 static NSString *const NMLAuthorityCertificateBase64 =
 @"MIIFxTCCA62gAwIBAgIUCrm425G+0rthZXt6JkbBmGx3VeQwDQYJKoZIhvcNAQELBQAwcjELMAkGA1UEBhMCRkkxEjAQBgNVBAgMCVNvbWV3aGVyZTELMAkGA1UECgwCTlQxIDAeBgNVBAsMF05UIGNsaWVudCBtb2RpZmljYXRpb25zMSAwHgYDVQQDDBdOVCBjbGllbnQgbW9kaWZpY2F0aW9uczAeFw0yNDA1MDEyMDIxMTBaFw0zNDA0MjkyMDIxMTBaMHIxCzAJBgNVBAYTAkZJMRIwEAYDVQQIDAlTb21ld2hlcmUxCzAJBgNVBAoMAk5UMSAwHgYDVQQLDBdOVCBjbGllbnQgbW9kaWZpY2F0aW9uczEgMB4GA1UEAwwXTlQgY2xpZW50IG1vZGlmaWNhdGlvbnMwggIiMA0GCSqGSIb3DQEBAQUAA4ICDwAwggIKAoICAQDBtay8rctQaW2xSQhwVd1pVWnvH1cDgsEhiXb/DZOl+z/b/xZqsroBQyU3u8RUGb+PnpbRn2j/3P+gwF7l6Xd+hVWx1/KtUg5rfz7M7pE9hTTjsZrukd1RBeDoib74EFR/JCPANDq+k4WuNJZbxflo7tevxttF0oHTcwzU5KpzijMJ4TpXYZ887RIT8BYXoycozN27AkHwEsSRBvM57GbnE3Ple8Qq0OfIUVpI/PRrtb2Mrqb9QiqTF70j7+QlsFF1c1KjGuiujcV3g38HmbbXJ6s7oGRXsXlX9qapqLP6ug2tvjUCr+t8bZJMWHZp+CopvGrI9tPn5WwavMU53p0hMLOgOyysgTw+qkrZtDYDSsSVnXcT2Fn2T00/nl2CYSgM3yZHCTKuUuXhgJ5HnUg5hewEOzZnVBTXHU95sozbhXhpCm2cZaLBDmNxrreOOEj6dSXU4TNCXoAhS9UotcN2ctxj3eE183LzY04FdJSd+gtl4tS736LFceRXZ2ggjd+KgLcOyKwtmHna+mN18jEpTKK3hqN+W+GmhVFhkx9XwpOqEiM6d4wmNBqZeS/tnVW+2+edr9+g1KOXCLU8ZTeR4OXQETebJHLcFkHBjuS2F9Oc+/A8aL0DCkUDXAxmpUpBEdr/fIodTbBohD/Co7dP914cTL96YbUbiVeYwytcLwIDAQABo1MwUTAdBgNVHQ4EFgQUkdFKeVTiDNorXMz4DJ5vLgE6cXQwHwYDVR0jBBgwFoAUkdFKeVTiDNorXMz4DJ5vLgE6cXQwDwYDVR0TAQH/BAUwAwEB/zANBgkqhkiG9w0BAQsFAAOCAgEAZBOQW10ZYSL+igM0UUO+FmrFgplox2mVgblZ9R68NzX/vHn14oyOwS7qUyQ3gKrGHJdOmWycHD0A8tJeLOdAie2F6A4iOXs+1eR+LYmfy6V/Hn7najArurKx5zCQy7GpOVWnlg6YXwXxHxkvbCJVF4XNuVdv6u0nBQneFkiXCwTypMBYybNZSLv2Pa6SNeXLf6l7i/I0dmqFZGaKIch8P3JB4jCjtKtVeG8LPCKkB0SnvukRPVjeqDiM+ywkQClqC3+Vl3mH2Iz6PNJpAPpnDIFPo8VTg9QIb4pxr9VLs5L1OV+XuQpBvjFcyiU0vxrRoavRdT4u6hiRQAdHd3x4HwoMIhMQZP6dfMypkgjp+KSqw2Nvu+nh5ssbGneMW6EBWDnJxZM6IpLIVnvc7KvTyfrucAmdB/wwEDql9E2B6Hd48BCYm3VkQZ2j2d+6YyGGM9Ev+y5ZKmoYCryfgMklH642et1A5TK/c13cWcKnFQfZpR4k2PvDbGJic4aZQL/UgKcP0LFYPit1nkvfLCuaGBKzGkbqwgR60X+/6E+75WZIesnB1CYPnXPQisfJlRLuDqMue5XkI/jOiPkIF3v4NZr8O934iqoPJaswBRmE+DBgdHTlTj6JWqw05reUR/98nM6y+HQckgtvrrvojxJ2HWw+iLFYyTRMX5khKDPaEkc=";
 
-static NSString *NMLUnfoldManifest(NSData *data) {
-    NSString *text = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
-    text = [[text stringByReplacingOccurrencesOfString:@"\r\n" withString:@"\n"]
-        stringByReplacingOccurrencesOfString:@"\r" withString:@"\n"];
-    NSMutableString *result = [NSMutableString string];
-    for (NSString *line in [text componentsSeparatedByString:@"\n"]) {
-        if ([line hasPrefix:@" "] && result.length) {
-            [result appendString:[line substringFromIndex:1]];
-        } else {
-            if (result.length) [result appendString:@"\n"];
-            [result appendString:line];
+static NSString *NMLASCIIUppercase(NSString *value) {
+    if (!value.length) return @"";
+    NSUInteger length = value.length;
+    std::vector<unichar> chars(length);
+    [value getCharacters:chars.data() range:NSMakeRange(0, length)];
+    BOOL changed = NO;
+    for (NSUInteger i = 0; i < length; i++) {
+        if (chars[i] >= 'a' && chars[i] <= 'z') {
+            chars[i] = static_cast<unichar>(chars[i] - 'a' + 'A');
+            changed = YES;
         }
     }
-    return result;
+    return changed ? [NSString stringWithCharacters:chars.data() length:length] : [value copy];
 }
 
-static NSDictionary<NSString *, NSString *> *NMLAttributes(NSString *section) {
-    NSMutableDictionary *attributes = [NSMutableDictionary dictionary];
-    for (NSString *line in [section componentsSeparatedByString:@"\n"]) {
+static BOOL NMLIsDirectMetaInfChild(NSString *upper) {
+    if (upper.length <= 9 || ![upper hasPrefix:@"META-INF/"]) return NO;
+    return [upper rangeOfString:@"/" options:0 range:NSMakeRange(9, upper.length - 9)].location == NSNotFound;
+}
+
+static NSString *NMLMetaInfSignatureBaseName(NSString *upper, NSString *suffix) {
+    if (!NMLIsDirectMetaInfChild(upper) || ![upper hasSuffix:suffix]) return nil;
+    NSUInteger baseLength = upper.length - suffix.length;
+    if (baseLength <= 9) return nil;
+    return [upper substringToIndex:baseLength];
+}
+
+static NSDictionary<NSString *, NSString *> *NMLParseManifestSection(const std::vector<std::vector<uint8_t>> &lines) {
+    NSMutableDictionary<NSString *, NSString *> *attributes = [NSMutableDictionary dictionary];
+    for (const std::vector<uint8_t> &rawLine : lines) {
+        NSString *line = [[NSString alloc] initWithBytes:rawLine.data()
+                                                  length:rawLine.size()
+                                                encoding:NSUTF8StringEncoding];
+        if (!line) return nil;
         NSRange separator = [line rangeOfString:@":"];
-        if (separator.location == NSNotFound) continue;
+        if (separator.location == NSNotFound || separator.location == 0) return nil;
         NSString *key = [line substringToIndex:separator.location];
-        NSString *value = [[line substringFromIndex:NSMaxRange(separator)]
-            stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+        NSUInteger valueStart = NSMaxRange(separator);
+        if (valueStart < line.length && [line characterAtIndex:valueStart] == ' ') {
+            valueStart++;
+        }
+        NSString *value = valueStart < line.length ? [line substringFromIndex:valueStart] : @"";
         attributes[key] = value;
     }
     return attributes;
 }
 
-static NSString *NMLAttributeValue(NSDictionary<NSString *, NSString *> *attributes, NSString *wantedKey) {
-    NSString *value = attributes[wantedKey];
-    if (value) return value;
-    for (NSString *key in attributes) {
-        if ([key caseInsensitiveCompare:wantedKey] == NSOrderedSame) return attributes[key];
-    }
-    return nil;
-}
-
 static NSArray<NSDictionary<NSString *, NSString *> *> *NMLManifestSections(NSData *data) {
-    NSString *unfolded = NMLUnfoldManifest(data);
-    NSMutableArray *sections = [NSMutableArray array];
-    for (NSString *section in [unfolded componentsSeparatedByString:@"\n\n"]) {
-        if (section.length) [sections addObject:NMLAttributes(section)];
+    if (!data) return nil;
+    const uint8_t *bytes = static_cast<const uint8_t *>(data.bytes);
+    size_t length = data.length;
+    NSMutableArray<NSDictionary<NSString *, NSString *> *> *sections = [NSMutableArray array];
+    std::vector<std::vector<uint8_t>> currentLines;
+
+    size_t i = 0;
+    while (i < length) {
+        size_t lineStart = i;
+        while (i < length && bytes[i] != '\r' && bytes[i] != '\n') i++;
+        size_t lineLength = i - lineStart;
+        if (i < length) {
+            if (bytes[i] == '\r' && i + 1 < length && bytes[i + 1] == '\n') i += 2;
+            else i += 1;
+        }
+
+        if (lineLength == 0) {
+            if (!currentLines.empty()) {
+                NSDictionary<NSString *, NSString *> *parsed = NMLParseManifestSection(currentLines);
+                if (!parsed) return nil;
+                [sections addObject:parsed];
+                currentLines.clear();
+            }
+            continue;
+        }
+
+        if (bytes[lineStart] == ' ') {
+            if (currentLines.empty()) return nil;
+            currentLines.back().insert(currentLines.back().end(),
+                                       bytes + lineStart + 1,
+                                       bytes + lineStart + lineLength);
+        } else {
+            currentLines.emplace_back(bytes + lineStart, bytes + lineStart + lineLength);
+        }
+    }
+
+    if (!currentLines.empty()) {
+        NSDictionary<NSString *, NSString *> *parsed = NMLParseManifestSection(currentLines);
+        if (!parsed) return nil;
+        [sections addObject:parsed];
     }
     return sections;
 }
 
-enum class NMLCMSDigest { Unsupported, SHA1, SHA256, SHA384, SHA512 };
+static NSString *NMLAttributeValue(NSDictionary<NSString *, NSString *> *attributes, NSString *wantedKey) {
+    if (!attributes) return nil;
+    NSString *value = attributes[wantedKey];
+    if (value) return value;
+    NSString *wantedUpper = NMLASCIIUppercase(wantedKey);
+    for (NSString *key in attributes) {
+        if ([NMLASCIIUppercase(key) isEqualToString:wantedUpper]) return attributes[key];
+    }
+    return nil;
+}
+
+enum class NMLCMSDigest { Unsupported, SHA256, SHA384, SHA512 };
 
 static NSData *NMLDigest(NSData *data, NMLCMSDigest algorithm) {
+    if (!data) return nil;
     switch (algorithm) {
-        case NMLCMSDigest::SHA1: {
-            uint8_t digest[CC_SHA1_DIGEST_LENGTH]; CC_SHA1(data.bytes, (CC_LONG)data.length, digest);
-            return [NSData dataWithBytes:digest length:sizeof(digest)];
-        }
         case NMLCMSDigest::SHA256: {
-            uint8_t digest[CC_SHA256_DIGEST_LENGTH]; CC_SHA256(data.bytes, (CC_LONG)data.length, digest);
+            uint8_t digest[CC_SHA256_DIGEST_LENGTH];
+            CC_SHA256(data.bytes, (CC_LONG)data.length, digest);
             return [NSData dataWithBytes:digest length:sizeof(digest)];
         }
         case NMLCMSDigest::SHA384: {
-            uint8_t digest[CC_SHA384_DIGEST_LENGTH]; CC_SHA384(data.bytes, (CC_LONG)data.length, digest);
+            uint8_t digest[CC_SHA384_DIGEST_LENGTH];
+            CC_SHA384(data.bytes, (CC_LONG)data.length, digest);
             return [NSData dataWithBytes:digest length:sizeof(digest)];
         }
         case NMLCMSDigest::SHA512: {
-            uint8_t digest[CC_SHA512_DIGEST_LENGTH]; CC_SHA512(data.bytes, (CC_LONG)data.length, digest);
+            uint8_t digest[CC_SHA512_DIGEST_LENGTH];
+            CC_SHA512(data.bytes, (CC_LONG)data.length, digest);
             return [NSData dataWithBytes:digest length:sizeof(digest)];
         }
-        default: return nil;
+        default:
+            return nil;
     }
 }
 
-static NSData *NMLFileDigest(NSURL *url, NMLCMSDigest algorithm, NSError **error) {
+static NSData *NMLFileDigest(NSURL *url, NMLCMSDigest algorithm, NSProgress *operation, NSError **error) {
     NSInputStream *stream = [NSInputStream inputStreamWithURL:url];
     if (!stream) {
         if (error) *error = [NSError errorWithDomain:NSPOSIXErrorDomain code:ENOENT
-            userInfo:@{NSLocalizedDescriptionKey: [NSString stringWithFormat:@"Cannot open %@ for hashing", url.lastPathComponent]}];
+            userInfo:@{NSLocalizedDescriptionKey: NMLFormat(@"Cannot open %@ for hashing", url.lastPathComponent)}];
         return nil;
     }
     [stream open];
@@ -99,11 +157,9 @@ static NSData *NMLFileDigest(NSURL *url, NMLCMSDigest algorithm, NSError **error
         return nil;
     }
     uint8_t buffer[64 * 1024];
-    CC_SHA1_CTX sha1 = {};
     CC_SHA256_CTX sha256 = {};
     CC_SHA512_CTX sha512 = {};
     switch (algorithm) {
-        case NMLCMSDigest::SHA1: [stream close]; return nil;
         case NMLCMSDigest::SHA256: CC_SHA256_Init(&sha256); break;
         case NMLCMSDigest::SHA384: CC_SHA384_Init(&sha512); break;
         case NMLCMSDigest::SHA512: CC_SHA512_Init(&sha512); break;
@@ -111,6 +167,7 @@ static NSData *NMLFileDigest(NSURL *url, NMLCMSDigest algorithm, NSError **error
     }
     NSInteger count;
     while ((count = [stream read:buffer maxLength:sizeof(buffer)]) > 0) {
+        if (NMLInstallationCancelled(operation, error)) { [stream close]; return nil; }
         switch (algorithm) {
             case NMLCMSDigest::SHA256: CC_SHA256_Update(&sha256, buffer, (CC_LONG)count); break;
             case NMLCMSDigest::SHA384: CC_SHA384_Update(&sha512, buffer, (CC_LONG)count); break;
@@ -143,7 +200,7 @@ static NSString *NMLDigestAttribute(NSDictionary<NSString *, NSString *> *attrib
         NSString *value = NMLAttributeValue(attributes, key);
         if (!value) continue;
         if (algorithm) *algorithm = static_cast<NMLCMSDigest>([candidate[1] integerValue]);
-        return value;
+        return [value stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
     }
     if (algorithm) *algorithm = NMLCMSDigest::Unsupported;
     return nil;
@@ -162,6 +219,7 @@ struct NMLDERNode {
 static BOOL NMLDERRead(NSData *data, NSUInteger offset, NSUInteger limit, NMLDERNode *result) {
     if (!result || limit > data.length || offset >= limit) return NO;
     const uint8_t *bytes = static_cast<const uint8_t *>(data.bytes);
+    if ((bytes[offset] & 0x1f) == 0x1f) return NO;
     NSUInteger cursor = offset + 1;
     if (cursor >= limit) return NO;
     uint8_t firstLength = bytes[cursor++];
@@ -226,37 +284,13 @@ static NMLCMSDigest NMLCMSDigestForAlgorithm(NSData *data, const NMLDERNode &alg
     if (algorithm.tag != 0x30 || !NMLDERChildren(data, algorithm, children) || children.empty()) {
         return NMLCMSDigest::Unsupported;
     }
-    static const uint8_t sha1[] = {0x2b, 0x0e, 0x03, 0x02, 0x1a};
     static const uint8_t sha256[] = {0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x01};
     static const uint8_t sha384[] = {0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x02};
     static const uint8_t sha512[] = {0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x03};
-    if (NMLDEROIDEquals(data, children[0], sha1, sizeof(sha1))) return NMLCMSDigest::Unsupported;
     if (NMLDEROIDEquals(data, children[0], sha256, sizeof(sha256))) return NMLCMSDigest::SHA256;
     if (NMLDEROIDEquals(data, children[0], sha384, sizeof(sha384))) return NMLCMSDigest::SHA384;
     if (NMLDEROIDEquals(data, children[0], sha512, sizeof(sha512))) return NMLCMSDigest::SHA512;
     return NMLCMSDigest::Unsupported;
-}
-
-static NSData *NMLCMSDigestData(NSData *data, NMLCMSDigest algorithm) {
-    switch (algorithm) {
-        case NMLCMSDigest::SHA1: {
-            uint8_t digest[CC_SHA1_DIGEST_LENGTH]; CC_SHA1(data.bytes, (CC_LONG)data.length, digest);
-            return [NSData dataWithBytes:digest length:sizeof(digest)];
-        }
-        case NMLCMSDigest::SHA256: {
-            uint8_t digest[CC_SHA256_DIGEST_LENGTH]; CC_SHA256(data.bytes, (CC_LONG)data.length, digest);
-            return [NSData dataWithBytes:digest length:sizeof(digest)];
-        }
-        case NMLCMSDigest::SHA384: {
-            uint8_t digest[CC_SHA384_DIGEST_LENGTH]; CC_SHA384(data.bytes, (CC_LONG)data.length, digest);
-            return [NSData dataWithBytes:digest length:sizeof(digest)];
-        }
-        case NMLCMSDigest::SHA512: {
-            uint8_t digest[CC_SHA512_DIGEST_LENGTH]; CC_SHA512(data.bytes, (CC_LONG)data.length, digest);
-            return [NSData dataWithBytes:digest length:sizeof(digest)];
-        }
-        default: return nil;
-    }
 }
 
 static BOOL NMLCertificateIdentity(NSData *block, const NMLDERNode &certificate,
@@ -273,7 +307,7 @@ static BOOL NMLCertificateIdentity(NSData *block, const NMLDERNode &certificate,
 }
 
 static NSInteger NMLSignerCertificateIndex(NSData *block, const NMLDERNode &signerIdentifier,
-                                            const std::vector<NMLDERNode> &certificateNodes) {
+                                           const std::vector<NMLDERNode> &certificateNodes) {
     std::vector<NMLDERNode> identifierChildren;
     if (signerIdentifier.tag != 0x30 || !NMLDERChildren(block, signerIdentifier, identifierChildren) ||
         identifierChildren.size() != 2) return -1;
@@ -316,7 +350,6 @@ static BOOL NMLVerifyCertificateChain(NSArray *certificates, NSUInteger signerIn
 
 static SecKeyAlgorithm NMLRSAAlgorithm(NMLCMSDigest digest) {
     switch (digest) {
-        case NMLCMSDigest::SHA1: return kSecKeyAlgorithmRSASignatureMessagePKCS1v15SHA1;
         case NMLCMSDigest::SHA256: return kSecKeyAlgorithmRSASignatureMessagePKCS1v15SHA256;
         case NMLCMSDigest::SHA384: return kSecKeyAlgorithmRSASignatureMessagePKCS1v15SHA384;
         case NMLCMSDigest::SHA512: return kSecKeyAlgorithmRSASignatureMessagePKCS1v15SHA512;
@@ -326,12 +359,37 @@ static SecKeyAlgorithm NMLRSAAlgorithm(NMLCMSDigest digest) {
 
 static SecKeyAlgorithm NMLECAlgorithm(NMLCMSDigest digest) {
     switch (digest) {
-        case NMLCMSDigest::SHA1: return kSecKeyAlgorithmECDSASignatureMessageX962SHA1;
         case NMLCMSDigest::SHA256: return kSecKeyAlgorithmECDSASignatureMessageX962SHA256;
         case NMLCMSDigest::SHA384: return kSecKeyAlgorithmECDSASignatureMessageX962SHA384;
         case NMLCMSDigest::SHA512: return kSecKeyAlgorithmECDSASignatureMessageX962SHA512;
         default: return NULL;
     }
+}
+
+static SecKeyAlgorithm NMLSignatureKeyAlgorithm(NSData *block, const NMLDERNode &signatureAlgorithm, NMLCMSDigest digest) {
+    std::vector<NMLDERNode> children;
+    if (signatureAlgorithm.tag != 0x30 || !NMLDERChildren(block, signatureAlgorithm, children) || children.empty()) {
+        return NULL;
+    }
+    const NMLDERNode &oid = children[0];
+    static const uint8_t rsaEncryption[] = {0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01};
+    static const uint8_t sha256WithRSA[] = {0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0b};
+    static const uint8_t sha384WithRSA[] = {0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0c};
+    static const uint8_t sha512WithRSA[] = {0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0d};
+    static const uint8_t ecPublicKey[]   = {0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01};
+    static const uint8_t ecdsaSHA256[]   = {0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x03, 0x02};
+    static const uint8_t ecdsaSHA384[]   = {0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x03, 0x03};
+    static const uint8_t ecdsaSHA512[]   = {0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x03, 0x04};
+
+    if (NMLDEROIDEquals(block, oid, rsaEncryption, sizeof(rsaEncryption))) return NMLRSAAlgorithm(digest);
+    if (digest == NMLCMSDigest::SHA256 && NMLDEROIDEquals(block, oid, sha256WithRSA, sizeof(sha256WithRSA))) return NMLRSAAlgorithm(digest);
+    if (digest == NMLCMSDigest::SHA384 && NMLDEROIDEquals(block, oid, sha384WithRSA, sizeof(sha384WithRSA))) return NMLRSAAlgorithm(digest);
+    if (digest == NMLCMSDigest::SHA512 && NMLDEROIDEquals(block, oid, sha512WithRSA, sizeof(sha512WithRSA))) return NMLRSAAlgorithm(digest);
+    if (NMLDEROIDEquals(block, oid, ecPublicKey, sizeof(ecPublicKey))) return NMLECAlgorithm(digest);
+    if (digest == NMLCMSDigest::SHA256 && NMLDEROIDEquals(block, oid, ecdsaSHA256, sizeof(ecdsaSHA256))) return NMLECAlgorithm(digest);
+    if (digest == NMLCMSDigest::SHA384 && NMLDEROIDEquals(block, oid, ecdsaSHA384, sizeof(ecdsaSHA384))) return NMLECAlgorithm(digest);
+    if (digest == NMLCMSDigest::SHA512 && NMLDEROIDEquals(block, oid, ecdsaSHA512, sizeof(ecdsaSHA512))) return NMLECAlgorithm(digest);
+    return NULL;
 }
 
 static BOOL NMLVerifyCMSSigner(NSData *block, NSData *signatureFile, const NMLDERNode &signer,
@@ -350,21 +408,30 @@ static BOOL NMLVerifyCMSSigner(NSData *block, NSData *signatureFile, const NMLDE
         static const uint8_t messageDigestOID[] = {0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x09, 0x04};
         static const uint8_t dataOID[] = {0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x07, 0x01};
         NSData *expectedDigest = nil;
+        NSUInteger contentTypeCount = 0;
+        NSUInteger messageDigestCount = 0;
         BOOL validContentType = NO;
         std::vector<NMLDERNode> attributes;
         if (!NMLDERChildren(block, fields[3], attributes)) return NO;
         for (const NMLDERNode &attribute : attributes) {
             std::vector<NMLDERNode> pair;
-            if (attribute.tag != 0x30 || !NMLDERChildren(block, attribute, pair) || pair.size() != 2 || pair[1].tag != 0x31) continue;
+            if (attribute.tag != 0x30 || !NMLDERChildren(block, attribute, pair) || pair.size() != 2 || pair[1].tag != 0x31) return NO;
             std::vector<NMLDERNode> values;
-            if (!NMLDERChildren(block, pair[1], values) || values.empty()) continue;
+            if (!NMLDERChildren(block, pair[1], values) || values.empty()) return NO;
             if (NMLDEROIDEquals(block, pair[0], contentTypeOID, sizeof(contentTypeOID))) {
-                validContentType = NMLDEROIDEquals(block, values[0], dataOID, sizeof(dataOID));
-            } else if (NMLDEROIDEquals(block, pair[0], messageDigestOID, sizeof(messageDigestOID)) && values[0].tag == 0x04) {
-                expectedDigest = NMLDERData(block, values[0], NO);
+                contentTypeCount++;
+                validContentType = values.size() == 1 && NMLDEROIDEquals(block, values[0], dataOID, sizeof(dataOID));
+            } else if (NMLDEROIDEquals(block, pair[0], messageDigestOID, sizeof(messageDigestOID))) {
+                messageDigestCount++;
+                if (values.size() == 1 && values[0].tag == 0x04) {
+                    expectedDigest = NMLDERData(block, values[0], NO);
+                }
             }
         }
-        if (!validContentType || !expectedDigest || ![expectedDigest isEqualToData:NMLCMSDigestData(signatureFile, digest)]) return NO;
+        if (contentTypeCount != 1 || messageDigestCount != 1 || !validContentType ||
+            !expectedDigest || ![expectedDigest isEqualToData:NMLDigest(signatureFile, digest)]) {
+            return NO;
+        }
         NSMutableData *attributesDER = [NMLDERData(block, fields[3], YES) mutableCopy];
         uint8_t setTag = 0x31;
         [attributesDER replaceBytesInRange:NSMakeRange(0, 1) withBytes:&setTag];
@@ -372,14 +439,17 @@ static BOOL NMLVerifyCMSSigner(NSData *block, NSData *signatureFile, const NMLDE
         signatureAlgorithmIndex = 4;
     }
     if (fields.size() <= signatureAlgorithmIndex + 1 || fields[signatureAlgorithmIndex].tag != 0x30 ||
-        fields[signatureAlgorithmIndex + 1].tag != 0x04) return NO;
+        fields[signatureAlgorithmIndex + 1].tag != 0x04) {
+        return NO;
+    }
+
+    SecKeyAlgorithm algorithm = NMLSignatureKeyAlgorithm(block, fields[signatureAlgorithmIndex], digest);
+    if (!algorithm) return NO;
 
     SecCertificateRef signerCertificate = (__bridge SecCertificateRef)certificates[(NSUInteger)certificateIndex];
     SecKeyRef key = SecCertificateCopyKey(signerCertificate);
     if (!key) return NO;
-    SecKeyAlgorithm algorithm = NMLRSAAlgorithm(digest);
-    if (!algorithm || !SecKeyIsAlgorithmSupported(key, kSecKeyOperationTypeVerify, algorithm)) algorithm = NMLECAlgorithm(digest);
-    BOOL valid = algorithm && SecKeyIsAlgorithmSupported(key, kSecKeyOperationTypeVerify, algorithm);
+    BOOL valid = SecKeyIsAlgorithmSupported(key, kSecKeyOperationTypeVerify, algorithm);
     CFErrorRef verificationError = NULL;
     if (valid) {
         NSData *signature = NMLDERData(block, fields[signatureAlgorithmIndex + 1], NO);
@@ -421,6 +491,10 @@ static BOOL NMLVerifyCMS(NSData *block, NSData *signatureFile, NSError **error) 
         if (error) *error = NMLSignatureError(1, @"PKCS#7 signature has no certificates or signers.");
         return NO;
     }
+    if (signerNodes.size() > 1) {
+        if (error) *error = NMLSignatureError(8, @"Package has more than one signature.");
+        return NO;
+    }
     NSMutableArray *certificates = [NSMutableArray array];
     std::vector<NMLDERNode> usableNodes;
     for (const NMLDERNode &node : certificateNodes) {
@@ -431,9 +505,7 @@ static BOOL NMLVerifyCMS(NSData *block, NSData *signatureFile, NSError **error) 
         [certificates addObject:(__bridge_transfer id)certificate];
         usableNodes.push_back(node);
     }
-    for (const NMLDERNode &signer : signerNodes) {
-        if (NMLVerifyCMSSigner(block, signatureFile, signer, usableNodes, certificates)) return YES;
-    }
+    if (NMLVerifyCMSSigner(block, signatureFile, signerNodes[0], usableNodes, certificates)) return YES;
     if (error) *error = NMLSignatureError(2, @"Modification signature is invalid, expired, or not rooted in the trusted NT certificate.");
     return NO;
 }
@@ -441,28 +513,61 @@ static BOOL NMLVerifyCMS(NSData *block, NSData *signatureFile, NSError **error) 
 @implementation NMLJarSignatureVerifier
 
 + (BOOL)verifyArchive:(NMLZipArchive *)archive extractedDirectory:(NSURL *)directory error:(NSError **)error {
-    NSString *signatureName = nil;
-    NSString *blockName = nil;
+    return [self verifyArchive:archive extractedDirectory:directory operation:nil error:error];
+}
+
++ (BOOL)verifyArchive:(NMLZipArchive *)archive extractedDirectory:(NSURL *)directory
+            operation:(NSProgress *)operation error:(NSError **)error {
     NSString *manifestName = nil;
+    NSMutableDictionary<NSString *, NSString *> *sfByBaseName = [NSMutableDictionary dictionary];
     NSMutableDictionary<NSString *, NSString *> *blocksByBaseName = [NSMutableDictionary dictionary];
+    NSUInteger sfCount = 0;
+    NSUInteger blockCount = 0;
+    BOOL sawDSA = NO;
+
     for (NSString *name in archive.entryNames) {
-        NSString *upper = name.uppercaseString;
-        if ([upper isEqualToString:@"META-INF/MANIFEST.MF"]) manifestName = name;
-        if (![upper hasPrefix:@"META-INF/"]) continue;
-        if ([upper hasSuffix:@".RSA"] || [upper hasSuffix:@".EC"] || [upper hasSuffix:@".DSA"]) {
-            blocksByBaseName[upper.stringByDeletingPathExtension] = name;
+        if (NMLInstallationCancelled(operation, error)) return NO;
+        NSString *upper = NMLASCIIUppercase(name);
+        if ([upper isEqualToString:@"META-INF/MANIFEST.MF"]) {
+            if (manifestName) {
+                if (error) *error = NMLSignatureError(6, @"Package contains duplicate META-INF/MANIFEST.MF entries.");
+                return NO;
+            }
+            manifestName = name;
+            continue;
+        }
+        if (!NMLIsDirectMetaInfChild(upper)) continue;
+
+        NSString *sfBase = NMLMetaInfSignatureBaseName(upper, @".SF");
+        if (sfBase) {
+            sfCount++;
+            sfByBaseName[sfBase] = name;
+            continue;
+        }
+        NSString *blockBase = NMLMetaInfSignatureBaseName(upper, @".RSA") ?: NMLMetaInfSignatureBaseName(upper, @".EC");
+        if (blockBase) {
+            blockCount++;
+            blocksByBaseName[blockBase] = name;
+            continue;
+        }
+        if (NMLMetaInfSignatureBaseName(upper, @".DSA")) {
+            blockCount++;
+            sawDSA = YES;
         }
     }
-    for (NSString *name in archive.entryNames) {
-        NSString *upper = name.uppercaseString;
-        if (![upper hasPrefix:@"META-INF/"] || ![upper hasSuffix:@".SF"]) continue;
-        NSString *candidate = blocksByBaseName[upper.stringByDeletingPathExtension];
-        if (candidate) {
-            signatureName = name;
-            blockName = candidate;
-            break;
-        }
+
+    if (sfCount > 1 || blockCount > 1) {
+        if (error) *error = NMLSignatureError(8, @"Package has more than one signature.");
+        return NO;
     }
+    if (sawDSA && blockCount == 1 && sfCount == 1) {
+        if (error) *error = NMLSignatureError(7, @"DSA package signatures are not supported.");
+        return NO;
+    }
+
+    NSString *signatureBase = sfByBaseName.allKeys.firstObject;
+    NSString *signatureName = signatureBase ? sfByBaseName[signatureBase] : nil;
+    NSString *blockName = signatureBase ? blocksByBaseName[signatureBase] : nil;
     if (!signatureName || !blockName || !manifestName) {
         if (error) *error = NMLSignatureError(3, @"Modification package is unsigned.");
         return NO;
@@ -472,32 +577,46 @@ static BOOL NMLVerifyCMS(NSData *block, NSData *signatureFile, NSError **error) 
     NSData *manifest = [archive dataForEntry:manifestName maximumSize:8 * 1024 * 1024 error:error];
     if (!signatureFile || !signatureBlock || !manifest || !NMLVerifyCMS(signatureBlock, signatureFile, error)) return NO;
 
-    NSDictionary *signatureAttributes = NMLManifestSections(signatureFile).firstObject;
+    NSArray<NSDictionary<NSString *, NSString *> *> *signatureSections = NMLManifestSections(signatureFile);
+    NSDictionary *signatureAttributes = signatureSections.firstObject;
     NMLCMSDigest manifestDigestAlgorithm = NMLCMSDigest::Unsupported;
     NSString *manifestDigestString = NMLDigestAttribute(signatureAttributes, @"-Manifest", &manifestDigestAlgorithm);
     NSData *expectedManifestDigest = [[NSData alloc] initWithBase64EncodedString:manifestDigestString ?: @"" options:0];
-    if (!expectedManifestDigest || ![expectedManifestDigest isEqualToData:NMLDigest(manifest, manifestDigestAlgorithm)]) {
+    if (!signatureSections.count || !expectedManifestDigest ||
+        ![expectedManifestDigest isEqualToData:NMLDigest(manifest, manifestDigestAlgorithm)]) {
         if (error) *error = NMLSignatureError(4, @"Signed manifest digest does not match.");
         return NO;
     }
 
+    NSArray<NSDictionary<NSString *, NSString *> *> *sections = NMLManifestSections(manifest);
+    if (!sections.count) {
+        if (error) *error = NMLSignatureError(4, @"JAR manifest is malformed.");
+        return NO;
+    }
     NSMutableDictionary<NSString *, NSDictionary *> *entryAttributes = [NSMutableDictionary dictionary];
-    NSArray *sections = NMLManifestSections(manifest);
     for (NSUInteger i = 1; i < sections.count; i++) {
         NSString *name = NMLAttributeValue(sections[i], @"Name");
-        if (name) entryAttributes[name] = sections[i];
+        if (!name.length) continue;
+        if (entryAttributes[name]) {
+            NSMutableDictionary *merged = [entryAttributes[name] mutableCopy];
+            [merged addEntriesFromDictionary:sections[i]];
+            entryAttributes[name] = merged;
+        } else {
+            entryAttributes[name] = sections[i];
+        }
     }
     for (NSString *name in archive.entryNames) {
-        if ([name hasSuffix:@"/"] || [name.uppercaseString hasPrefix:@"META-INF/"]) continue;
+        if (NMLInstallationCancelled(operation, error)) return NO;
+        if ([name hasSuffix:@"/"] || [NMLArchiveRootKey(name) isEqualToString:@"META-INF"]) continue;
         NSDictionary *attributes = entryAttributes[name];
         NMLCMSDigest entryDigestAlgorithm = NMLCMSDigest::Unsupported;
         NSString *digestString = NMLDigestAttribute(attributes, @"", &entryDigestAlgorithm);
         NSData *expected = [[NSData alloc] initWithBase64EncodedString:digestString ?: @"" options:0];
         NSURL *file = [directory URLByAppendingPathComponent:name];
         NSError *digestError = nil;
-        NSData *actual = expected ? NMLFileDigest(file, entryDigestAlgorithm, &digestError) : nil;
+        NSData *actual = expected ? NMLFileDigest(file, entryDigestAlgorithm, operation, &digestError) : nil;
         if (!expected || !actual || ![expected isEqualToData:actual]) {
-            if (error) *error = digestError ?: NMLSignatureError(5, [NSString stringWithFormat:@"Unsigned or modified file: %@", name]);
+            if (error) *error = digestError ?: NMLSignatureError(5, NMLFormat(@"Unsigned or modified file: %@", name));
             return NO;
         }
     }

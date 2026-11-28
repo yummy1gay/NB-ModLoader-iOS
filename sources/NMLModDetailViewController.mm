@@ -1,4 +1,5 @@
 #import "NMLModDetailViewController.h"
+#import "NMLMenuViewController.h"
 #import "NMLUIHelpers.h"
 #import "NMLModCell.h"
 #import "NMLLocalization.h"
@@ -16,10 +17,27 @@
 @property(nonatomic, strong) NSArray<NSString *> *sectionFooters;
 @property(nonatomic, strong) NSArray<NSString *> *sectionFooterHTML;
 @property(nonatomic) BOOL installing;
+@property(nonatomic, strong) UIBarButtonItem *restoreButton;
 - (void)refreshVisibleFeatureControlsExcluding:(NMLFeatureToggle *)excludedToggle;
 @end
 
+static void NMLRemoveTemporaryArchive(NSURL *url) {
+    NSURL *parent = url.URLByDeletingLastPathComponent;
+    if ([parent.URLByDeletingLastPathComponent.lastPathComponent isEqualToString:@"NullsModLoaderIncoming"] &&
+        [[NSUUID alloc] initWithUUIDString:parent.lastPathComponent]) {
+        [NSFileManager.defaultManager removeItemAtURL:parent error:nil];
+    } else if (url) {
+        [NSFileManager.defaultManager removeItemAtURL:url error:nil];
+    }
+}
+
 @implementation NMLModDetailViewController
+
+- (void)dealloc {
+    [NSNotificationCenter.defaultCenter removeObserver:self];
+    if (_removeArchiveAfterInstall && _archiveURL) NMLRemoveTemporaryArchive(_archiveURL);
+    if (_onCancelOrClose) _onCancelOrClose();
+}
 
 - (instancetype)initWithModification:(NMLModification *)modification
                                 mode:(NMLModDetailMode)mode
@@ -42,8 +60,9 @@
     self.tableView.delegate = self;
     self.tableView.rowHeight = UITableViewAutomaticDimension;
     self.tableView.estimatedRowHeight = NMLScaled(58);
-    self.headerView = [[NMLModHeaderView alloc] initWithFrame:CGRectMake(0, 0, 1, NMLScaled(220))];
-    [self.headerView configureWithModification:self.modification];
+    CGFloat initialWidth = MAX(CGRectGetWidth(self.view.bounds), 320.0);
+    self.headerView = [[NMLModHeaderView alloc] initWithFrame:CGRectMake(0, 0, initialWidth, NMLScaled(220))];
+    [self.headerView configureWithModification:self.modification installed:(self.mode == NMLModDetailModeInstalled)];
     self.tableView.tableHeaderView = self.headerView;
 
     self.primaryButton = NMLActionButton(NMLText(@"Install"));
@@ -82,6 +101,48 @@
     [self rebuildFeatureSections];
     [self updateButtons];
     [self loadRemoteIconIfNeeded];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(interfaceScaleChanged)
+                                               name:NMLInterfaceScaleDidChangeNotification object:nil];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(remoteLibraryLoaded)
+                                               name:NMLRemoteLibraryDidLoadNotification object:nil];
+}
+
+- (void)remoteLibraryLoaded {
+    [self.headerView refreshStatsWithModification:self.modification installed:(self.mode == NMLModDetailModeInstalled)];
+    [self updateButtons];
+    [self.view setNeedsLayout];
+}
+
+- (void)interfaceScaleChanged {
+    self.tableView.estimatedRowHeight = NMLScaled(58);
+    [self.headerView configureWithModification:self.modification installed:(self.mode == NMLModDetailModeInstalled)];
+    [self updateButtons];
+    [self.tableView reloadData];
+    [self.view setNeedsLayout];
+}
+
+- (void)viewWillDisappear:(BOOL)animated {
+    [super viewWillDisappear:animated];
+    if (self.isMovingFromParentViewController) {
+        self.navigationController.interactivePopGestureRecognizer.enabled = YES;
+        if (self.onCancelOrClose) {
+            dispatch_block_t callback = self.onCancelOrClose;
+            self.onCancelOrClose = nil;
+            callback();
+        }
+    }
+}
+
+- (void)setInstallingState:(BOOL)installing {
+    BOOL changed = self.installing != installing;
+    self.installing = installing;
+    if (self.navigationItem.hidesBackButton != installing) {
+        [self.navigationItem setHidesBackButton:installing animated:NMLShouldAnimateView(self.viewIfLoaded)];
+    }
+    if (self.navigationController && changed) {
+        self.navigationController.interactivePopGestureRecognizer.enabled = !installing;
+    }
+    [self updateButtons];
 }
 
 - (void)viewDidLayoutSubviews {
@@ -91,6 +152,8 @@
     CGRect frame = self.headerView.frame;
     frame.size.width = width;
     self.headerView.frame = frame;
+    [self.headerView setNeedsLayout];
+    [self.headerView layoutIfNeeded];
     CGSize size = [self.headerView systemLayoutSizeFittingSize:CGSizeMake(width, UILayoutFittingCompressedSize.height)
                                 withHorizontalFittingPriority:UILayoutPriorityRequired
                                       verticalFittingPriority:UILayoutPriorityFittingSizeLevel];
@@ -98,6 +161,16 @@
         frame.size.height = size.height;
         self.headerView.frame = frame;
         self.tableView.tableHeaderView = self.headerView;
+    }
+}
+
+- (void)viewDidAppear:(BOOL)animated {
+    [super viewDidAppear:animated];
+    if (!self.startsCatalogUpdateOnAppearance) return;
+    self.startsCatalogUpdateOnAppearance = NO;
+    if (self.mode == NMLModDetailModeRemote &&
+        [[NMLModManager.sharedManager installationActionForModification:self.modification] isEqualToString:@"Update"]) {
+        [self primaryTapped];
     }
 }
 
@@ -216,7 +289,7 @@
         UITableViewCell *cell = [tableView cellForRowAtIndexPath:indexPath];
         if ([cell.accessoryView isKindOfClass:NMLFeatureToggle.class]) {
             toggle = (NMLFeatureToggle *)cell.accessoryView;
-            [toggle setOn:!enabled animated:YES];
+            [toggle setOn:!enabled animated:NMLShouldAnimateView(toggle)];
         }
     }
     [[NMLModManager sharedManager] setFeature:feature enabled:!enabled inModification:self.modification];
@@ -237,26 +310,71 @@
         BOOL enabled = [manager isFeatureEnabled:feature inModification:self.modification];
         UITableViewCell *cell = [self.tableView cellForRowAtIndexPath:indexPath];
         if ([self isRadioFeature:feature]) {
-            cell.accessoryType = enabled ? UITableViewCellAccessoryCheckmark : UITableViewCellAccessoryNone;
+            UITableViewCellAccessoryType accessory = enabled ? UITableViewCellAccessoryCheckmark : UITableViewCellAccessoryNone;
+            if (cell && cell.accessoryType != accessory) {
+                NMLCrossfadeView(cell, ^{ cell.accessoryType = accessory; });
+            }
             continue;
         }
         if (![cell.accessoryView isKindOfClass:NMLFeatureToggle.class]) continue;
         NMLFeatureToggle *toggle = (NMLFeatureToggle *)cell.accessoryView;
-        if (toggle != excludedToggle && toggle.on != enabled) [toggle setOn:enabled animated:YES];
+        if (toggle != excludedToggle && toggle.on != enabled) [toggle setOn:enabled animated:NMLShouldAnimateView(toggle)];
+    }
+}
+
+- (void)confirmRollback:(NSString *)version {
+    NSString *title = NMLFormat(@"Restore version %@", version);
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:title message:self.modification.title
+        preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:NMLText(@"Cancel") style:UIAlertActionStyleCancel handler:nil]];
+    [alert addAction:[UIAlertAction actionWithTitle:title style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
+        [self setInstallingState:YES];
+        NMLModification *mod = self.modification;
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+            NSError *error = nil;
+            BOOL restored = [NMLModManager.sharedManager rollback:mod error:&error];
+            dispatch_async(dispatch_get_main_queue(), ^{
+                [self setInstallingState:NO];
+                if (restored) [self.navigationController popViewControllerAnimated:YES];
+                else {
+                    NMLShowMessage(self, title, error.localizedDescription ?: NMLText(@"Unknown error"));
+                }
+            });
+        });
+    }]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
+
+- (void)restoreTapped {
+    NSString *version = [NMLModManager.sharedManager previousVersion:self.modification];
+    if (version.length) [self confirmRollback:version];
+    else [self updateRestoreButton];
+}
+
+- (void)updateRestoreButton {
+    NSString *version = self.mode == NMLModDetailModeInstalled && !self.installing
+        ? [NMLModManager.sharedManager previousVersion:self.modification] : nil;
+    if (version.length && !self.restoreButton) {
+        self.restoreButton = [[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"arrow.uturn.backward"]
+            style:UIBarButtonItemStylePlain target:self action:@selector(restoreTapped)];
+    }
+    UIBarButtonItem *visibleButton = version.length ? self.restoreButton : nil;
+    if (visibleButton) visibleButton.accessibilityLabel = NMLFormat(@"Restore version %@", version);
+    if (visibleButton != self.navigationItem.rightBarButtonItem) {
+        [self.navigationItem setRightBarButtonItem:visibleButton
+                                          animated:NMLShouldAnimateView(self.viewIfLoaded) && !self.transitionCoordinator];
     }
 }
 
 - (void)updateButtons {
+    [self updateRestoreButton];
     if (self.mode == NMLModDetailModeInstalled) {
         NMLSetActionButton(self.primaryButton, NMLText(self.modification.enabled ? @"Disable" : @"Enable"),
             self.modification.enabled ? UIColor.systemOrangeColor : UIColor.systemBlueColor);
         NMLSetActionButton(self.secondaryButton, NMLText(@"Uninstall"), UIColor.systemRedColor);
     } else {
-        BOOL alreadyInstalled = NO;
-        for (NMLModification *installed in NMLModManager.sharedManager.modifications) {
-            if ([installed.identifier isEqualToString:self.modification.identifier]) { alreadyInstalled = YES; break; }
-        }
-        NMLSetActionButton(self.primaryButton, NMLText(alreadyInstalled ? @"Reinstall" : @"Install"), UIColor.systemBlueColor);
+        NSString *action = [NMLModManager.sharedManager installationActionForModification:self.modification];
+        NMLSetActionButton(self.primaryButton, NMLText(action), UIColor.systemBlueColor);
         NMLSetActionButton(self.secondaryButton, NMLText(@"Cancel"), UIColor.secondaryLabelColor);
     }
     self.primaryButton.enabled = !self.installing;
@@ -272,23 +390,24 @@
         [self updateButtons];
         return;
     }
-    if (self.mode == NMLModDetailModeRemote) {
-        [self downloadAndInstall:(NMLRemoteModification *)self.modification];
-    } else if (self.archiveURL) {
-        [self installArchiveURL:self.archiveURL removeAfterInstall:self.removeArchiveAfterInstall];
-    }
+    if (self.mode == NMLModDetailModeRemote || self.archiveURL) [self beginInstallation];
 }
 
 - (void)secondaryTapped {
     if (self.installing) return;
     if (self.mode != NMLModDetailModeInstalled) {
+        if (self.onCancelOrClose) {
+            dispatch_block_t callback = self.onCancelOrClose;
+            self.onCancelOrClose = nil;
+            callback();
+        }
         [self.navigationController popViewControllerAnimated:YES];
         return;
     }
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:NMLText(@"Uninstall modification?")
         message:self.modification.title preferredStyle:UIAlertControllerStyleAlert];
     [alert addAction:[UIAlertAction actionWithTitle:NMLText(@"Cancel") style:UIAlertActionStyleCancel handler:nil]];
-    [alert addAction:[UIAlertAction actionWithTitle:NMLText(@"Uninstall") style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
+    [alert addAction:[UIAlertAction actionWithTitle:NMLText(@"Uninstall") style:UIAlertActionStyleDestructive handler:^(__unused UIAlertAction *action) {
         NSError *error = nil;
         if ([[NMLModManager sharedManager] removeModification:self.modification error:&error]) {
             [self.navigationController popViewControllerAnimated:YES];
@@ -299,80 +418,138 @@
     [self presentViewController:alert animated:YES completion:nil];
 }
 
-- (void)downloadAndInstall:(NMLRemoteModification *)mod {
-    self.installing = YES;
-    [self updateButtons];
-    UIProgressView *progressBar = nil;
-    UIAlertController *progress = NMLProgressAlert(NMLText(@"Installing"),
-        NMLFormat(@"Downloading... %.0f%%", 0.0), &progressBar);
-    [progressBar setProgress:0 animated:NO];
-    [self presentViewController:progress animated:YES completion:nil];
-    [[NMLModManager sharedManager] downloadRemoteModification:mod progress:^(double value) {
-        progress.message = NMLFormat(@"Downloading... %.0f%%", value * 100.0);
-        [progressBar setProgress:(float)value animated:YES];
-    } completion:^(NSURL *fileURL, NSError *error) {
-        if (error) {
-            self.installing = NO;
-            [self updateButtons];
-            [progress dismissViewControllerAnimated:YES completion:^{ NMLShowMessage(self, NMLText(@"Download failed"), error.localizedDescription); }];
+- (void)beginInstallation {
+    if (!self.viewIfLoaded.window || self.presentedViewController || self.isBeingDismissed ||
+        self.isMovingFromParentViewController || self.transitionCoordinator) {
+        if (self.removeArchiveAfterInstall && self.archiveURL && !self.viewIfLoaded.window) {
+            NMLRemoveTemporaryArchive(self.archiveURL);
+            self.archiveURL = nil;
+        }
+        [self setInstallingState:NO];
+        return;
+    }
+    [self setInstallingState:YES];
+    BOOL remote = self.mode == NMLModDetailModeRemote;
+    NSProgress *operation = [NSProgress discreteProgressWithTotalUnitCount:1];
+    operation.cancellable = YES;
+    UIProgressView *bar = nil;
+    UIButton *cancel = nil;
+    UIAlertController *alert = NMLCancellableProgressAlert(NMLText(@"Installing"),
+        NMLText(remote ? @"Downloading..." : @"Reading metadata..."), &bar, &cancel);
+    __block __weak NSURLSessionDownloadTask *downloadTask = nil;
+    __weak UIAlertController *weakAlert = alert;
+    __weak UIButton *weakCancel = cancel;
+    [cancel addAction:[UIAction actionWithHandler:^(__unused UIAction *action) {
+        @synchronized (operation) {
+            if (!operation.cancellable) return;
+            [operation cancel];
+        }
+        weakCancel.enabled = NO;
+        weakAlert.message = NMLText(@"Cancelling...");
+        [downloadTask cancel];
+    }] forControlEvents:UIControlEventTouchUpInside];
+
+    [self presentViewController:alert animated:YES completion:^{
+        if (!remote) {
+            [self installArchiveURL:self.archiveURL operation:operation alert:alert bar:bar cancelButton:cancel];
             return;
         }
-        [progress dismissViewControllerAnimated:NO completion:^{
-            [self installArchiveURL:fileURL removeAfterInstall:YES];
-        }];
+        bar.hidden = YES;
+        downloadTask = [NMLModManager.sharedManager downloadRemoteModification:(NMLRemoteModification *)self.modification
+            byteProgress:^(int64_t received, int64_t expected) {
+                if (operation.cancelled) return;
+                bar.hidden = expected <= 0;
+                if (expected > 0) {
+                    float value = MIN(1.0, (double)received / (double)expected);
+                    alert.message = NMLFormat(@"Downloading... %.0f%%", value * 100.0);
+                    [bar setProgress:value animated:YES];
+                } else {
+                    NSString *size = [NSByteCountFormatter stringFromByteCount:received countStyle:NSByteCountFormatterCountStyleFile];
+                    alert.message = NMLFormat(@"Downloading... %@", size);
+                }
+            } completion:^(NSURL *fileURL, NSError *error) {
+                downloadTask = nil;
+                if (operation.cancelled || error) {
+                    if (fileURL) NMLRemoveTemporaryArchive(fileURL);
+                    NMLDismissAlertThen(alert, ^{
+                        [self setInstallingState:NO];
+                        if (!operation.cancelled) NMLShowMessage(self, NMLText(@"Download failed"), error.localizedDescription);
+                    });
+                    return;
+                }
+                [self installArchiveURL:fileURL operation:operation alert:alert bar:bar cancelButton:cancel];
+            }];
+        if (operation.cancelled) [downloadTask cancel];
     }];
+    if (!alert.presentingViewController) {
+        if (self.removeArchiveAfterInstall && self.archiveURL && !self.viewIfLoaded.window) {
+            NMLRemoveTemporaryArchive(self.archiveURL);
+            self.archiveURL = nil;
+        }
+        [self setInstallingState:NO];
+    }
 }
 
-- (void)installArchiveURL:(NSURL *)url removeAfterInstall:(BOOL)removeAfterInstall {
-    self.installing = YES;
-    [self updateButtons];
-    UIProgressView *progressBar = nil;
-    UIAlertController *progress = NMLProgressAlert(NMLText(@"Installing"),
-        NMLText(@"Reading metadata..."), &progressBar);
-    [progressBar setProgress:0.08 animated:NO];
-    [self presentViewController:progress animated:YES completion:nil];
+- (void)installArchiveURL:(NSURL *)url operation:(NSProgress *)operation alert:(UIAlertController *)alert
+                      bar:(UIProgressView *)bar cancelButton:(UIButton *)cancel {
+    BOOL remote = self.mode == NMLModDetailModeRemote;
+    BOOL temporary = remote || self.removeArchiveAfterInstall;
+    NSString *expectedID = remote ? self.modification.identifier : nil;
+    bar.hidden = NO;
+    [bar setProgress:0.08 animated:NO];
+    alert.message = NMLText(@"Reading metadata...");
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         BOOL scoped = [url startAccessingSecurityScopedResource];
         NSError *error = nil;
-        NMLModification *installed = [[NMLModManager sharedManager] installArchiveAtURL:url
-            progress:^(unsigned long long completed, unsigned long long total) {
-                if (!total) return;
-                double extraction = MIN(1.0, (double)completed / (double)total);
+        NMLModification *installed = [NMLModManager.sharedManager installArchiveAtURL:url
+            expectedModificationID:expectedID operation:operation willCommit:^{
                 dispatch_async(dispatch_get_main_queue(), ^{
-                    progress.message = NMLFormat(@"Extracting files... %.0f%%", extraction * 100.0);
-                    [progressBar setProgress:(float)(0.12 + extraction * 0.83) animated:YES];
+                    cancel.enabled = NO;
+                    alert.message = NMLText(@"Finishing installation...");
+                });
+            } progress:^(unsigned long long completed, unsigned long long total) {
+                if (!total || operation.cancelled) return;
+                double value = MIN(1.0, (double)completed / (double)total);
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    if (operation.cancelled) return;
+                    alert.message = NMLFormat(@"Extracting files... %.0f%%", value * 100.0);
+                    [bar setProgress:(float)(0.12 + value * 0.83) animated:YES];
                 });
             } error:&error];
         if (scoped) [url stopAccessingSecurityScopedResource];
-        if (removeAfterInstall) {
-            [NSFileManager.defaultManager removeItemAtURL:url error:nil];
-            NSURL *parent = url.URLByDeletingLastPathComponent;
-            if ([parent.lastPathComponent.lowercaseString isEqualToString:@"nullsmodloaderincoming"] ||
-                [parent.URLByDeletingLastPathComponent.lastPathComponent.lowercaseString isEqualToString:@"nullsmodloaderincoming"]) {
-                [NSFileManager.defaultManager removeItemAtURL:parent error:nil];
-            }
-        }
+        if (temporary && (installed || remote)) NMLRemoveTemporaryArchive(url);
         dispatch_async(dispatch_get_main_queue(), ^{
-            [progressBar setProgress:1.0 animated:YES];
-            self.installing = NO;
-            [progress dismissViewControllerAnimated:YES completion:^{
-                if (error || !installed) {
-                    [self updateButtons];
-                    NMLShowMessage(self, NMLText(@"Installation failed"), error.localizedDescription ?: NMLText(@"Unknown error"));
+            cancel.enabled = NO;
+            NMLDismissAlertThen(alert, ^{
+                if (!installed) {
+                    if (self.removeArchiveAfterInstall && self.archiveURL && !self.viewIfLoaded.window) {
+                        NMLRemoveTemporaryArchive(self.archiveURL);
+                        self.archiveURL = nil;
+                    }
+                    [self setInstallingState:NO];
+                    if (!operation.cancelled) NMLShowMessage(self, NMLText(@"Installation failed"),
+                        NMLText(error.localizedDescription ?: @"Unknown error"));
                     return;
                 }
                 self.modification = installed;
                 self.mode = NMLModDetailModeInstalled;
                 self.archiveURL = nil;
+                if (self.onCancelOrClose) {
+                    dispatch_block_t callback = self.onCancelOrClose;
+                    self.onCancelOrClose = nil;
+                    callback();
+                }
                 self.title = installed.title;
-                [self.headerView configureWithModification:installed];
-                [self rebuildFeatureSections];
-                [self.tableView reloadData];
-                [self updateButtons];
+                NMLCrossfadeView(self.tableView, ^{
+                    [self.headerView configureWithModification:installed installed:YES];
+                    [self rebuildFeatureSections];
+                    [self.tableView reloadData];
+                });
+                [self setInstallingState:NO];
                 [self.view setNeedsLayout];
                 NMLShowMessage(self, NMLText(@"Installation complete"),
                     NMLFormat(@"Modification \u201C%@\u201D was installed successfully.", installed.title));
-            }];
+            });
         });
     });
 }
@@ -394,7 +571,10 @@
         dispatch_async(dispatch_get_main_queue(), ^{
             [NMLRemoteIconCache() setObject:image forKey:remote.iconURL cost:NMLImageMemoryCost(image)];
             remote.icon = image;
-            [self.headerView.modIconView setModificationIcon:image];
+            if (self.modification == remote) {
+                NMLModIconView *iconView = self.headerView.modIconView;
+                NMLCrossfadeView(iconView, ^{ [iconView setModificationIcon:image]; });
+            }
         });
     }] resume];
 }

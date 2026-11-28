@@ -37,30 +37,43 @@ NSString *NMLLocalizedHTMLString(id value, NSString *fallback) {
     }
 
     NSDictionary *translations = value;
-    NSString *language = NMLCurrentLanguageCode();
-    NSMutableArray<NSString *> *candidates = [NSMutableArray arrayWithObject:language];
+    NSString *language = NMLCurrentLanguageCode().lowercaseString;
+    NSMutableArray<NSString *> *candidates = [NSMutableArray array];
+    if (language.length) [candidates addObject:language];
     NSDictionary<NSString *, NSArray<NSString *> *> *aliases = @{
-        @"uk": @[@"ua"], @"ja": @[@"jp"], @"ko": @[@"kr"],
-        @"zh": @[@"cn", @"cnt"]
+        @"uk": @[@"ua"],
+        @"ja": @[@"jp"],
+        @"ko": @[@"kr"],
+        @"zh-hant": @[@"cnt", @"cn"],
+        @"zh-hans": @[@"cn", @"cnt"],
+        @"zh": @[@"cn", @"cnt"],
+        @"es-419": @[@"es-419", @"es"]
     };
-    [candidates addObjectsFromArray:aliases[language] ?: @[]];
-    [candidates addObjectsFromArray:@[@"en", @"default"]];
+    for (NSString *alias in aliases[language] ?: @[]) {
+        if (![candidates containsObject:alias]) [candidates addObject:alias];
+    }
+    for (NSString *standard in @[@"en", @"default"]) {
+        if (![candidates containsObject:standard]) [candidates addObject:standard];
+    }
+
+    NSMutableArray<NSString *> *sortedKeys = [NSMutableArray array];
+    for (id key in translations) {
+        if ([key isKindOfClass:NSString.class]) [sortedKeys addObject:key];
+    }
+    [sortedKeys sortUsingComparator:^NSComparisonResult(NSString *a, NSString *b) {
+        return [a compare:b options:NSLiteralSearch];
+    }];
+
     for (NSString *candidate in candidates) {
         id text = translations[candidate];
         if ([text isKindOfClass:NSString.class]) {
             return text;
         }
-        for (id key in translations) {
-            if ([key isKindOfClass:NSString.class] &&
-                [key caseInsensitiveCompare:candidate] == NSOrderedSame &&
+        for (NSString *key in sortedKeys) {
+            if ([key caseInsensitiveCompare:candidate] == NSOrderedSame &&
                 [translations[key] isKindOfClass:NSString.class]) {
                 return translations[key];
             }
-        }
-    }
-    for (id text in translations.allValues) {
-        if ([text isKindOfClass:NSString.class]) {
-            return text;
         }
     }
     return fallback;
@@ -108,22 +121,44 @@ static NSArray<NSString *> *NMLStringArray(id value) {
                               identifier:(NSString *)identifier
                             directoryURL:(NSURL *)directoryURL
                                    error:(NSError **)error {
+    BOOL isDirectory = NO;
+    BOOL containsVersionSensitiveSC = directoryURL &&
+        [[NSFileManager defaultManager] fileExistsAtPath:
+            [[directoryURL URLByAppendingPathComponent:@"sc" isDirectory:YES] path]
+                                             isDirectory:&isDirectory] && isDirectory;
+    return [self modificationWithContent:content
+                              identifier:identifier
+                            directoryURL:directoryURL
+              containsVersionSensitiveSC:containsVersionSensitiveSC
+                                   error:error];
+}
+
++ (instancetype)modificationWithContent:(NSDictionary *)content
+                              identifier:(NSString *)identifier
+                            directoryURL:(NSURL *)directoryURL
+              containsVersionSensitiveSC:(BOOL)containsVersionSensitiveSC
+                                   error:(NSError **)error {
     if (![content isKindOfClass:NSDictionary.class] || identifier.length == 0 ||
         ![[NSUUID alloc] initWithUUIDString:identifier]) {
         if (error) {
             *error = [NSError errorWithDomain:NMLErrorDomain code:1 userInfo:@{
-                NSLocalizedDescriptionKey: @"Invalid modification metadata or UUID."
+                NSLocalizedDescriptionKey: NMLText(@"Invalid modification metadata or UUID.")
             }];
         }
         return nil;
     }
 
-    NSInteger spec = [content[@"@spec"] respondsToSelector:@selector(integerValue)]
-        ? [content[@"@spec"] integerValue] : 0;
-    if (spec != 0) {
+    id rawSpec = content[@"@spec"];
+    BOOL validSpec = (!rawSpec || rawSpec == NSNull.null);
+    if (!validSpec && [rawSpec isKindOfClass:NSNumber.class] &&
+        CFGetTypeID((__bridge CFTypeRef)rawSpec) != CFBooleanGetTypeID()) {
+        double specDouble = [rawSpec doubleValue];
+        validSpec = (specDouble == 0.0 && [rawSpec integerValue] == 0);
+    }
+    if (!validSpec) {
         if (error) {
             *error = [NSError errorWithDomain:NMLErrorDomain code:2 userInfo:@{
-                NSLocalizedDescriptionKey: @"This modification uses an unsupported specification."
+                NSLocalizedDescriptionKey: NMLText(@"This modification uses an unsupported specification.")
             }];
         }
         return nil;
@@ -140,15 +175,24 @@ static NSArray<NSString *> *NMLStringArray(id value) {
     mod.modDescriptionHTML = NMLLocalizedHTMLString(content[@"@description"], @"");
     mod.modDescription = NMLPlainText(mod.modDescriptionHTML);
     id version = content[@"@version"];
-    mod.versionHTML = [version isKindOfClass:NSString.class] ? version : @"1.0.0";
-    mod.version = NMLPlainText(mod.versionHTML);
+    NSString *trimmedVersion = [version isKindOfClass:NSString.class]
+        ? [(NSString *)version stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet]
+        : nil;
+    NSString *plainVersion = trimmedVersion.length ? NMLPlainText(trimmedVersion) : @"";
+    if (plainVersion.length) {
+        mod.versionHTML = (NSString *)version;
+        mod.version = plainVersion;
+    } else {
+        mod.versionHTML = @"1.0.0";
+        mod.version = @"1.0.0";
+    }
     id root = content[@"@root"];
     mod.root = [root isKindOfClass:NSString.class] ? root : @"";
     mod.patches = NMLStringArray(content[@"@patches"]);
     NSDictionary *featureObjects = [content[@"@features"] isKindOfClass:NSDictionary.class]
         ? content[@"@features"] : @{};
     NSMutableArray<NMLFeature *> *features = [NSMutableArray array];
-    [featureObjects enumerateKeysAndObjectsUsingBlock:^(id key, id value, BOOL *stop) {
+    [featureObjects enumerateKeysAndObjectsUsingBlock:^(id key, id value, __unused BOOL *stop) {
         if (![key isKindOfClass:NSString.class] || ![value isKindOfClass:NSDictionary.class]) {
             return;
         }
@@ -181,7 +225,7 @@ static NSArray<NSString *> *NMLStringArray(id value) {
     NSDictionary *groupObjects = [content[@"@feature_groups"] isKindOfClass:NSDictionary.class]
         ? content[@"@feature_groups"] : @{};
     NSMutableArray<NMLFeatureGroup *> *featureGroups = [NSMutableArray array];
-    [groupObjects enumerateKeysAndObjectsUsingBlock:^(id key, id value, BOOL *stop) {
+    [groupObjects enumerateKeysAndObjectsUsingBlock:^(id key, id value, __unused BOOL *stop) {
         if (![key isKindOfClass:NSString.class] || ![value isKindOfClass:NSDictionary.class]) return;
         NSDictionary *groupJSON = value;
         NMLFeatureGroup *group = [NMLFeatureGroup new];
@@ -198,11 +242,12 @@ static NSArray<NSString *> *NMLStringArray(id value) {
     mod.featureGroups = featureGroups;
 
     NSInteger gameVersion = NMLGameVersionCode();
-    NSInteger targetVersion = [content[@"@gv"] respondsToSelector:@selector(integerValue)]
-        ? [content[@"@gv"] integerValue] : 0;
-    BOOL containsVersionSensitiveSC = directoryURL &&
-        [[NSFileManager defaultManager] fileExistsAtPath:
-            [[directoryURL URLByAppendingPathComponent:@"sc" isDirectory:YES] path]];
+    id rawTargetVersion = content[@"@gv"];
+    BOOL targetVersionIsBoolean = [rawTargetVersion isKindOfClass:NSNumber.class] &&
+        CFGetTypeID((__bridge CFTypeRef)rawTargetVersion) == CFBooleanGetTypeID();
+    NSInteger targetVersion = (!targetVersionIsBoolean && [rawTargetVersion respondsToSelector:@selector(integerValue)])
+        ? [rawTargetVersion integerValue] : 0;
+    mod.targetGameVersion = targetVersion > 0 ? targetVersion : 0;
     BOOL legacyThemePatch = targetVersion <= 59 && content[@"location_themes"] != nil;
     mod.compatible = targetVersion == gameVersion || (!containsVersionSensitiveSC && !legacyThemePatch);
     return mod;

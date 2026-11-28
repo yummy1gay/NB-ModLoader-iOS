@@ -11,7 +11,7 @@ An injectable `arm64` library that brings the Android Null's Brawl mod loader an
 
 ## Getting Started
 
-1. Download `NullsModLoader.dylib` from [Releases](../../releases), or [build it from source](#building-from-source).
+1. Download `NullsModLoader.dylib` from [Releases](https://github.com/yummy1gay/NB-ModLoader-iOS/releases), or [build it from source](#building-from-source).
 2. Load the library using either of these methods:
    - Inject it directly into the Null's Brawl IPA with **Sideloadly**, **Impactor**, or another tool that supports dylib injection.
    - Add it as a tweak in **LiveContainer** or another app that supports loading dylibs.
@@ -23,19 +23,19 @@ The navigation bar provides the following controls:
 
 | Icon | Name | Description |
 | :---: | :--- | :--- |
-| <img src="https://github.com/user-attachments/assets/bd34ff09-f601-440e-98ca-4e29dee61b03" width="18" valign="middle" alt="Settings" /> | **Settings** | Configure the mod catalog URL, unsigned ZIP support, UI scale, and debug logging. |
-| <img src="https://github.com/user-attachments/assets/30ef5c07-b3d5-4c8a-8284-c22a2d9bdae8" width="18" valign="middle" alt="Import" /> | **Import** | Select and install `.NullsBrawlAssets` or `.zip` mods from the Files app. |
-| <img src="https://github.com/user-attachments/assets/c108ea0f-53b3-47b5-8043-ce1c4489d18a" width="18" valign="middle" alt="Priority" /> | **Priority** | Drag and reorder mods to resolve asset conflicts between active mods. |
-| <img src="https://github.com/user-attachments/assets/08841e66-0004-4c36-8555-7fec03643328" width="18" valign="middle" alt="Categories" /> | **Categories** | Filter mods by category in the *Library* tab. |
-| <img src="https://github.com/user-attachments/assets/78716cc2-2884-40f0-852b-43b9fa7de249" width="18" valign="middle" alt="Logs" /> | **Logs** | View diagnostic logs. This button appears when file logging is enabled. |
-| <img src="https://github.com/user-attachments/assets/ae563822-c7f7-41db-9b94-950d70f66d4a" width="18" valign="middle" alt="Apply" /> | **Apply** | Save changes, rebuild patched resources, and soft-reload the game. |
+| <img src="docs/images/settings.svg" width="18" valign="middle" alt="Settings" /> | **Settings** | Configure the mod catalog URL, unsigned ZIP support, UI scale, and debug logging. |
+| <img src="docs/images/import.svg" width="18" valign="middle" alt="Import" /> | **Import** | Select and install `.NullsBrawlAssets` or `.zip` mods from the Files app. |
+| <img src="docs/images/priority.svg" width="18" valign="middle" alt="Priority" /> | **Priority** | Drag and reorder mods to resolve asset conflicts between active mods. |
+| <img src="docs/images/categories.svg" width="18" valign="middle" alt="Categories" /> | **Categories** | Filter mods by category in the *Library* tab. |
+| <img src="docs/images/logs.svg" width="18" valign="middle" alt="Logs" /> | **Logs** | View diagnostic logs. This button appears when file logging is enabled. |
+| <img src="docs/images/apply.svg" width="18" valign="middle" alt="Apply" /> | **Apply** | Save changes, rebuild patched resources, and soft-reload the game. |
 
 > [!WARNING]
 > Some modifications (e.g., those replacing lightmaps) only take effect after fully restarting the game by swiping the app away in the App Switcher.
 
 ## Importing Mods from Other Apps
 
-You can always import `.NullsBrawlAssets` and `.zip` files from the mod manager. To also open either file type directly from the iOS share sheet or another app, patch the IPA before signing it:
+Patch the IPA before signing to enable Share Sheet imports, Home Screen shortcuts, and `nullsbrawlmods://manage`.
 
 ```sh
 python3 patch_ipa.py nb.ipa
@@ -46,7 +46,7 @@ python3 patch_ipa.py nb.ipa
 
 ```xml
 <key>LSSupportsOpeningDocumentsInPlace</key>
-<true/>
+<false/>
 
 <key>CFBundleDocumentTypes</key>
 <array>

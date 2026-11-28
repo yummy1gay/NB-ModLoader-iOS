@@ -1,26 +1,30 @@
 #import "NMLLogging.h"
+#import "NMLLocalization.h"
 #import <stdarg.h>
+#include <atomic>
 
 NSNotificationName const NMLLoggingSettingDidChangeNotification = @"nml.notification.loggingSettingDidChange";
 static const unsigned long long NMLMaximumLogSize = 2 * 1024 * 1024;
 static NSString *const NMLLoggingEnabledKey = @"nml.settings.loggingEnabled";
 static thread_local BOOL NMLIsWritingLog = NO;
-static BOOL NMLCachedLoggingEnabledValue = NO;
-static BOOL NMLCachedLoggingEnabledResolved = NO;
+static std::atomic_bool NMLLogEnabled{false};
 static NSFileHandle *NMLCachedLogHandle = nil;
 
 BOOL NMLLoggingEnabled(void) {
-    if (!NMLCachedLoggingEnabledResolved) {
-        NMLCachedLoggingEnabledValue = [NSUserDefaults.standardUserDefaults boolForKey:NMLLoggingEnabledKey];
-        NMLCachedLoggingEnabledResolved = YES;
-    }
-    return NMLCachedLoggingEnabledValue;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        NMLLogEnabled.store([NSUserDefaults.standardUserDefaults boolForKey:NMLLoggingEnabledKey]);
+    });
+    return NMLLogEnabled.load();
 }
 
 void NMLSetLoggingEnabled(BOOL enabled) {
-    [NSUserDefaults.standardUserDefaults setBool:enabled forKey:NMLLoggingEnabledKey];
-    NMLCachedLoggingEnabledValue = enabled;
-    NMLCachedLoggingEnabledResolved = YES;
+    NMLLoggingEnabled();
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    @synchronized (defaults) {
+        [defaults setBool:enabled forKey:NMLLoggingEnabledKey];
+        NMLLogEnabled.store(enabled);
+    }
     [NSNotificationCenter.defaultCenter postNotificationName:NMLLoggingSettingDidChangeNotification object:nil];
 }
 
@@ -59,52 +63,57 @@ static NSString *NMLLogTimestamp(void) {
     return [formatter stringFromDate:NSDate.date];
 }
 
+static NSErrorDomain const NMLLoggingErrorDomain = @"nml.logging";
+
 void NMLLog(NSString *format, ...) {
     if (!NMLLoggingEnabled() || !format.length || NMLIsWritingLog) return;
-    va_list arguments;
-    va_start(arguments, format);
-    NSString *message = [[NSString alloc] initWithFormat:format arguments:arguments];
-    va_end(arguments);
-    if (!message.length) return;
-
     NMLIsWritingLog = YES;
-    NSRecursiveLock *lock = NMLLogLock();
-    [lock lock];
     @try {
-        @autoreleasepool {
-            NSURL *url = NMLLogFileURL();
-            NSFileManager *manager = NSFileManager.defaultManager;
-            NSNumber *fileSize = nil;
-            [url getResourceValue:&fileSize forKey:NSURLFileSizeKey error:nil];
-            if (fileSize.unsignedLongLongValue > NMLMaximumLogSize) {
-                NMLCachedLogHandle = nil;
-                NSURL *previous = [url.URLByDeletingLastPathComponent URLByAppendingPathComponent:@"NullsModLoader.previous.log"];
-                [manager removeItemAtURL:previous error:nil];
-                [manager moveItemAtURL:url toURL:previous error:nil];
-            }
+        va_list arguments;
+        va_start(arguments, format);
+        NSString *message = [[NSString alloc] initWithFormat:format arguments:arguments];
+        va_end(arguments);
+        if (!message.length) return;
 
-            NSString *line = [NSString stringWithFormat:@"[%@] %@\n", NMLLogTimestamp(), message];
-            NSData *data = [line dataUsingEncoding:NSUTF8StringEncoding];
-            if (![manager fileExistsAtPath:url.path]) {
-                NMLCachedLogHandle = nil;
-                [data writeToURL:url options:NSDataWritingAtomic error:nil];
-            } else {
-                if (!NMLCachedLogHandle) {
-                    NMLCachedLogHandle = [NSFileHandle fileHandleForWritingToURL:url error:nil];
-                    if (NMLCachedLogHandle) [NMLCachedLogHandle seekToEndOfFile];
+        NSRecursiveLock *lock = NMLLogLock();
+        [lock lock];
+        @try {
+            @autoreleasepool {
+                NSURL *url = NMLLogFileURL();
+                NSFileManager *manager = NSFileManager.defaultManager;
+                NSNumber *fileSize = nil;
+                [url getResourceValue:&fileSize forKey:NSURLFileSizeKey error:nil];
+                if (fileSize.unsignedLongLongValue > NMLMaximumLogSize) {
+                    NMLCachedLogHandle = nil;
+                    NSURL *previous = [url.URLByDeletingLastPathComponent URLByAppendingPathComponent:@"NullsModLoader.previous.log"];
+                    [manager removeItemAtURL:previous error:nil];
+                    [manager moveItemAtURL:url toURL:previous error:nil];
                 }
-                if (NMLCachedLogHandle) {
-                    @try {
-                        [NMLCachedLogHandle writeData:data];
-                    } @catch (__unused NSException *exception) {
-                        NMLCachedLogHandle = nil;
+
+                NSString *line = [NSString stringWithFormat:@"[%@] %@\n", NMLLogTimestamp(), message];
+                NSData *data = [line dataUsingEncoding:NSUTF8StringEncoding];
+                if (![manager fileExistsAtPath:url.path]) {
+                    NMLCachedLogHandle = nil;
+                    [data writeToURL:url options:NSDataWritingAtomic error:nil];
+                } else {
+                    if (!NMLCachedLogHandle) {
+                        NMLCachedLogHandle = [NSFileHandle fileHandleForWritingToURL:url error:nil];
+                        if (NMLCachedLogHandle) [NMLCachedLogHandle seekToEndOfFile];
+                    }
+                    if (NMLCachedLogHandle) {
+                        @try {
+                            [NMLCachedLogHandle writeData:data];
+                        } @catch (__unused NSException *exception) {
+                            NMLCachedLogHandle = nil;
+                        }
                     }
                 }
             }
+            NSLog(@"[NullsModLoader] %@", message);
+        } @finally {
+            [lock unlock];
         }
-        NSLog(@"[NullsModLoader] %@", message);
     } @finally {
-        [lock unlock];
         NMLIsWritingLog = NO;
     }
 }
@@ -127,16 +136,35 @@ NSString *NMLReadLog(void) {
 }
 
 BOOL NMLClearLog(NSError **error) {
-    if (NMLIsWritingLog) return NO;
+    if (NMLIsWritingLog) {
+        if (error) {
+            *error = [NSError errorWithDomain:NMLLoggingErrorDomain code:1 userInfo:@{
+                NSLocalizedDescriptionKey: NMLText(@"The diagnostic log is currently busy.")
+            }];
+        }
+        return NO;
+    }
     NMLIsWritingLog = YES;
     NSRecursiveLock *lock = NMLLogLock();
     [lock lock];
     BOOL result = NO;
     @try {
         NSURL *url = NMLLogFileURL();
+        NSURL *previous = [url.URLByDeletingLastPathComponent URLByAppendingPathComponent:@"NullsModLoader.previous.log"];
         NMLCachedLogHandle = nil;
-        result = ![NSFileManager.defaultManager fileExistsAtPath:url.path] ||
-            [NSFileManager.defaultManager removeItemAtURL:url error:error];
+        NSFileManager *manager = NSFileManager.defaultManager;
+        NSError *currentError = nil;
+        BOOL removedCurrent = ![manager fileExistsAtPath:url.path] ||
+            [manager removeItemAtURL:url error:&currentError];
+        NSError *previousError = nil;
+        BOOL removedPrevious = ![manager fileExistsAtPath:previous.path] ||
+            [manager removeItemAtURL:previous error:&previousError];
+        result = removedCurrent && removedPrevious;
+        if (!result && error) {
+            *error = currentError ?: previousError ?: [NSError errorWithDomain:NMLLoggingErrorDomain code:2 userInfo:@{
+                NSLocalizedDescriptionKey: NMLText(@"Could not clear diagnostic logs.")
+            }];
+        }
     } @finally {
         [lock unlock];
         NMLIsWritingLog = NO;

@@ -15,6 +15,9 @@ typedef NS_ENUM(NSInteger, NMLModDetailMode) {
 @property(nonatomic) NMLModDetailMode mode;
 @property(nonatomic, strong, nullable) NSURL *archiveURL;
 @property(nonatomic) BOOL removeArchiveAfterInstall;
+@property(nonatomic) BOOL startsCatalogUpdateOnAppearance;
+@property(nonatomic, readonly) BOOL installing;
+@property(nonatomic, copy, nullable) dispatch_block_t onCancelOrClose;
 - (instancetype)initWithModification:(NMLModification *)modification
                                 mode:(NMLModDetailMode)mode
                           archiveURL:(nullable NSURL *)archiveURL;

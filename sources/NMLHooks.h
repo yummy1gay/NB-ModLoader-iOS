@@ -3,6 +3,8 @@
 NS_ASSUME_NONNULL_BEGIN
 
 FOUNDATION_EXPORT NSErrorDomain const NMLRestartErrorDomain;
+FOUNDATION_EXPORT BOOL NMLGameStartIsDeferred(void);
+FOUNDATION_EXPORT BOOL NMLStartDeferredGame(NSError **error);
 FOUNDATION_EXPORT BOOL NMLCanRequestGameReload(NSError **error);
 FOUNDATION_EXPORT BOOL NMLIsNativeBuildMismatchError(NSError * _Nullable error);
 FOUNDATION_EXPORT BOOL NMLPrepareNativeGameReload(NSError **error);

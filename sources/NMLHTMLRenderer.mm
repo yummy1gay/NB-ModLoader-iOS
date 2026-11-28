@@ -130,24 +130,44 @@ static UIColor *HTMLColor(NSString *rawValue) {
     }
     if (hex.length != 6 && hex.length != 8) return nil;
 
-    unsigned long long rgba = 0;
+    unsigned long long argb = 0;
     NSScanner *scanner = [NSScanner scannerWithString:hex];
-    if (![scanner scanHexLongLong:&rgba] || !scanner.isAtEnd) return nil;
-    CGFloat alpha = hex.length == 8 ? (rgba & 0xff) / 255.0 : 1.0;
-    if (hex.length == 8) rgba >>= 8;
-    return [UIColor colorWithRed:((rgba >> 16) & 0xff) / 255.0
-                           green:((rgba >> 8) & 0xff) / 255.0
-                            blue:(rgba & 0xff) / 255.0
+    if (![scanner scanHexLongLong:&argb] || !scanner.isAtEnd) return nil;
+    CGFloat alpha = hex.length == 8 ? ((argb >> 24) & 0xff) / 255.0 : 1.0;
+    return [UIColor colorWithRed:((argb >> 16) & 0xff) / 255.0
+                           green:((argb >> 8) & 0xff) / 255.0
+                            blue:(argb & 0xff) / 255.0
                            alpha:alpha];
 }
 
-static BOOL LinkIsSafe(NSString *link) {
-    NSString *value = [link stringByTrimmingCharactersInSet:
-        NSCharacterSet.whitespaceAndNewlineCharacterSet].lowercaseString;
-    return value.length &&
-        ![value hasPrefix:@"javascript:"] &&
-        ![value hasPrefix:@"vbscript:"] &&
-        ![value hasPrefix:@"data:"];
+static NSURL *SafeLinkURL(NSString *rawLink) {
+    NSString *trimmed = [rawLink stringByTrimmingCharactersInSet:
+        NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    if (!trimmed.length) return nil;
+    NSURL *url = [NSURL URLWithString:trimmed];
+    if (!url) {
+        static NSCharacterSet *allowed;
+        static NSRegularExpression *barePercent;
+        static dispatch_once_t onceToken;
+        dispatch_once(&onceToken, ^{
+            NSMutableCharacterSet *set = [NSCharacterSet.URLFragmentAllowedCharacterSet mutableCopy];
+            [set addCharactersInString:@"#%"];
+            allowed = [set copy];
+            barePercent = [NSRegularExpression regularExpressionWithPattern:@"%(?![0-9a-fA-F]{2})" options:0 error:nil];
+        });
+        NSString *cleanPercent = [barePercent stringByReplacingMatchesInString:trimmed options:0
+            range:NSMakeRange(0, trimmed.length) withTemplate:@"%25"];
+        NSString *encoded = [cleanPercent stringByAddingPercentEncodingWithAllowedCharacters:allowed];
+        if (encoded.length) url = [NSURL URLWithString:encoded];
+    }
+    NSString *scheme = url.scheme.lowercaseString;
+    if ([scheme isEqualToString:@"http"] || [scheme isEqualToString:@"https"]) {
+        return url.host.length ? url : nil;
+    }
+    if ([scheme isEqualToString:@"mailto"]) {
+        return url.resourceSpecifier.length ? url : nil;
+    }
+    return nil;
 }
 
 static UIFont *RenderedFont(NMLHTMLStyle *style) {
@@ -186,8 +206,8 @@ static NSDictionary<NSAttributedStringKey, id> *TextAttributes(NMLHTMLStyle *sty
         UIFont *font = attributes[NSFontAttributeName];
         attributes[NSFontAttributeName] = [font fontWithSize:font.pointSize * 0.7];
     }
-    if (LinkIsSafe(style.link)) {
-        NSURL *url = [NSURL URLWithString:style.link];
+    if (style.link.length) {
+        NSURL *url = SafeLinkURL(style.link);
         if (url) attributes[NSLinkAttributeName] = url;
     }
     return attributes;
@@ -203,11 +223,11 @@ static NSString *CollapseHTMLWhitespace(NSString *text, unichar previousCharacte
     NSMutableString *result = [NSMutableString stringWithCapacity:text.length];
     for (NSUInteger index = 0; index < text.length; index++) {
         unichar character = [text characterAtIndex:index];
-        if (character == ' ' || character == '\n' || character == '\r') {
+        if (character == ' ' || character == '\n' || character == '\r' || character == '\t' || character == '\f') {
             unichar previous = result.length ? [result characterAtIndex:result.length - 1] : previousCharacter;
             if (previous != ' ' && previous != '\n') [result appendString:@" "];
         } else {
-            [result appendFormat:@"%C", character];
+            CFStringAppendCharacters((__bridge CFMutableStringRef)result, &character, 1);
         }
     }
     return result;
@@ -284,7 +304,7 @@ static NMLHTMLStyle *StyleForElement(NMLHTMLStyle *parent, NSString *tag, xmlNod
              [tag isEqualToString:@"dfn"] || [tag isEqualToString:@"i"]) style.italic = YES;
     else if ([tag isEqualToString:@"big"]) style.scale *= 1.25;
     else if ([tag isEqualToString:@"small"]) style.scale *= 0.8;
-    else if ([tag isEqualToString:@"tt"]) style.monospace = YES;
+    else if ([tag isEqualToString:@"tt"] || [tag isEqualToString:@"code"]) style.monospace = YES;
     else if ([tag isEqualToString:@"u"]) style.underline = YES;
     else if ([tag isEqualToString:@"del"] || [tag isEqualToString:@"s"] ||
              [tag isEqualToString:@"strike"]) style.strikethrough = YES;
@@ -306,7 +326,8 @@ static NMLHTMLStyle *StyleForElement(NMLHTMLStyle *parent, NSString *tag, xmlNod
         style.bold = YES;
         style.scale *= kHeadingScales[headingLevel];
     }
-    if ([tag isEqualToString:@"p"] || [tag isEqualToString:@"span"] || [tag isEqualToString:@"li"]) {
+    if ([tag isEqualToString:@"p"] || [tag isEqualToString:@"div"] ||
+        [tag isEqualToString:@"span"] || [tag isEqualToString:@"li"]) {
         ApplyCSSStyle(style, node);
     }
     if (IsBlockTag(tag)) ApplyBlockStyle(style, node);
@@ -340,7 +361,6 @@ static void RenderNodes(xmlNodePtr node, NSMutableAttributedString *output, NMLH
             continue;
         }
         if ([tag isEqualToString:@"img"]) {
-            AppendText(output, @"\uFFFC", parentStyle);
             continue;
         }
 
@@ -413,7 +433,6 @@ static void RenderPlainNodes(xmlNodePtr node, NSMutableString *output) {
             continue;
         }
         if ([tag isEqualToString:@"img"]) {
-            [output appendString:@"\uFFFC"];
             continue;
         }
 
@@ -425,27 +444,40 @@ static void RenderPlainNodes(xmlNodePtr node, NSMutableString *output) {
     }
 }
 
-static UIColor *ResolvedOpaqueColor(UIColor *color) {
-    UIColor *resolved = [color resolvedColorWithTraitCollection:UITraitCollection.currentTraitCollection];
+static UIColor *DynamicForegroundColor(UIColor *color) {
+    return [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *traits) {
+        return [color resolvedColorWithTraitCollection:traits];
+    }];
+}
+
+static NSString *ColorComponentsKey(UIColor *color, UIUserInterfaceStyle style) {
+    UITraitCollection *traits = [UITraitCollection traitCollectionWithUserInterfaceStyle:style];
+    UIColor *resolved = [color resolvedColorWithTraitCollection:traits];
     CGFloat red = 0, green = 0, blue = 0, alpha = 0;
     if ([resolved getRed:&red green:&green blue:&blue alpha:&alpha]) {
-        return [UIColor colorWithRed:red green:green blue:blue alpha:1];
+        return [NSString stringWithFormat:@"%02X%02X%02X%02X",
+            (int)lround(red * 255), (int)lround(green * 255),
+            (int)lround(blue * 255), (int)lround(alpha * 255)];
     }
-    return resolved;
+    CGFloat white = 0;
+    if ([resolved getWhite:&white alpha:&alpha]) {
+        int w = (int)lround(white * 255);
+        return [NSString stringWithFormat:@"%02X%02X%02X%02X", w, w, w, (int)lround(alpha * 255)];
+    }
+    return resolved.description ?: @"?";
 }
 
 static NSString *CacheKey(NSString *html, UIFont *font, UIColor *color) {
-    CGFloat red = 0, green = 0, blue = 0, alpha = 0;
-    [color getRed:&red green:&green blue:&blue alpha:&alpha];
-    return [NSString stringWithFormat:@"%@|%.2f|%02X%02X%02X|%@",
-        font.fontName, font.pointSize, (int)lround(red * 255), (int)lround(green * 255),
-        (int)lround(blue * 255), html];
+    return [NSString stringWithFormat:@"%@|%.2f|%@|%@|%@",
+        font.fontName, font.pointSize,
+        ColorComponentsKey(color, UIUserInterfaceStyleLight),
+        ColorComponentsKey(color, UIUserInterfaceStyleDark),
+        html];
 }
 
 NSAttributedString *NMLAttributedHTMLString(NSString *html, UIFont *baseFont, UIColor *baseColor) {
     if (!html.length) return [[NSAttributedString alloc] initWithString:@""];
 
-    UIColor *resolvedColor = ResolvedOpaqueColor(baseColor);
     static NSCache<NSString *, NSAttributedString *> *cache;
     static dispatch_once_t cacheOnce;
     dispatch_once(&cacheOnce, ^{
@@ -454,7 +486,7 @@ NSAttributedString *NMLAttributedHTMLString(NSString *html, UIFont *baseFont, UI
         cache.totalCostLimit = 2 * 1024 * 1024;
     });
 
-    NSString *key = CacheKey(html, baseFont, resolvedColor);
+    NSString *key = CacheKey(html, baseFont, baseColor);
     NSAttributedString *cached = [cache objectForKey:key];
     if (cached) return cached;
 
@@ -463,7 +495,7 @@ NSAttributedString *NMLAttributedHTMLString(NSString *html, UIFont *baseFont, UI
 
     NMLHTMLStyle *style = [NMLHTMLStyle new];
     style.font = baseFont;
-    style.foregroundColor = resolvedColor;
+    style.foregroundColor = DynamicForegroundColor(baseColor);
     style.scale = 1;
     style.alignment = NSTextAlignmentNatural;
     if (document) {

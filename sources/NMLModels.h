@@ -52,12 +52,19 @@ FOUNDATION_EXPORT UIImage * _Nullable NMLIconImageFromData(NSData *data);
 @property(nonatomic, strong, nullable) NSURL *directoryURL;
 @property(nonatomic, strong, nullable) UIImage *icon;
 @property(nonatomic) unsigned long long archiveSize;
+@property(nonatomic) unsigned long long installedDiskSize;
+@property(nonatomic) NSInteger targetGameVersion;
 @property(nonatomic) BOOL compatible;
 @property(nonatomic) BOOL enabled;
 
 + (nullable instancetype)modificationWithContent:(NSDictionary *)content
                                       identifier:(NSString *)identifier
                                     directoryURL:(nullable NSURL *)directoryURL
+                                           error:(NSError **)error;
++ (nullable instancetype)modificationWithContent:(NSDictionary *)content
+                                      identifier:(NSString *)identifier
+                                    directoryURL:(nullable NSURL *)directoryURL
+                      containsVersionSensitiveSC:(BOOL)containsVersionSensitiveSC
                                            error:(NSError **)error;
 @end
 
